@@ -1,38 +1,59 @@
 # iaiso-governor
 
-The universal governor core: **one controller-level throttle, driven by one
-resource-alignment score, with a hash-chained evidence trail.**
+**A universal governor for AI agents, services, and controllers: one resource‑alignment
+score, four actions (allow / shape / defer / deny), and a tamper‑evident audit trail.**
+Put a throttle at any control point and get a signed, hash‑chained record of *why* every
+action was allowed or blocked.
 
-Every governed point in a system — a Python call site, a service-mesh sidecar, a
-network device, a vehicle ECU — runs the same five-step loop:
+Keywords: AI agent governance · LLM cost control · rate limiting · throttling · admission
+control · policy enforcement · guardrails · quota / token budget · backpressure · AI safety
+· FinOps for AI · tamper‑evident audit log · hash‑chained evidence · resource governance.
+
+## The problem
+
+Autonomous agents and busy services fail in expensive, hard‑to‑audit ways: a runaway agent
+burns the month's token budget in an hour, one job starves a shared machine, a sensitive
+action slips through, and afterwards nobody can say *why* the system let it happen. Hard
+kill‑switches are too blunt (they drop good work with bad), and per‑service rate limiters
+don't compose, carry no risk signal, and leave no trail.
+
+## What it is
+
+`iaiso-governor` is the small primitive those systems are missing. Every governed control
+point runs one loop:
 
 ```
 measure  ->  score  ->  decide  ->  throttle  ->  record
 ```
 
-- **measure** the request on four normalized dimensions: `resource`, `risk`,
-  `pressure`, `rate`.
-- **score** them into a single **ARS** (Alignment / Resource Score) in `[0, 1]`
-  under a weight **profile** (`composite`, `resource`, `rate`, `energy`).
-- **decide** one of four verbs from the score: **allow**, **shape**, **defer**,
-  **deny** — plus hard per-dimension guards and policy hard-stops.
-- **throttle** by returning a `shape` the caller honours (smaller model, lower
-  rate, backoff).
-- **record** the decision to a tamper-evident, hash-chained ledger that anyone can
-  `verify()` and `replay()` offline.
+- **measure** the request on four normalized dimensions — `resource`, `risk`, `pressure`,
+  `rate`.
+- **score** them into a single **ARS** (Alignment / Resource Score) in `[0, 1]` under a
+  weight **profile** (`composite`, `resource`, `rate`, `energy`).
+- **decide** one of four verbs — **allow**, **shape** (run it smaller/slower), **defer**
+  (back off and retry), **deny** — plus hard per‑dimension guards and policy hard‑stops.
+- **throttle** by honoring the returned `shape` (smaller model, lower rate, backoff).
+- **record** the decision to an append‑only, SHA‑256 hash‑chained ledger anyone can
+  `verify()` and `replay()` offline. No decision exists that isn't on the chain.
 
-This package is the **core primitive only**. Device adapters (network, automotive)
-and capability packs build on the `Adapter` contract here and ship separately
-(`sf-smartnetguard`, `sf-smartvehicleguard`).
+This is the Python reference core (backend / orchestration). The same contract ships as a
+dependency‑free Rust edge build and as network and automotive capability packs — see
+[Related](#related-the-smartfamily-governance-stack).
 
-## Install
+## Who it's for
+
+- **Platform / AI infra teams** putting guardrails and cost control around LLM agents and
+  tool use.
+- **SRE / reliability** needing composable admission control with a risk signal, not just
+  QPS caps.
+- **Security / compliance** that needs a tamper‑evident answer to "why was this allowed?"
+
+## Quick start
 
 ```bash
 pip install iaiso-governor          # from your index
 pip install -e ".[dev]"             # from source, with pytest
 ```
-
-## 30-second tour
 
 ```python
 from iaiso_governor import Governor, Request, Scope, Policy
@@ -45,8 +66,7 @@ gov = Governor(scope=Scope(
 
 d = gov.govern(Request(scope="agent-pool", resources={"usd": 0.6}))
 print(d.verb, d.ars, d.shape)   # Verb.SHAPE 0.6 {'rate': 0.5, 'model': 'smaller', ...}
-
-assert gov.ledger.verify()      # every decision is on the chain
+assert gov.ledger.verify()      # every decision is on the hash chain
 ```
 
 Guard a call site with the decorator:
@@ -60,42 +80,31 @@ from iaiso_governor.embed import governed, Throttled
 def answer(prompt): ...
 ```
 
-## The score, exactly
+## How it works
 
-`ARS = clamp01( Σ wᵢ·dᵢ / Σ wᵢ )` over the profile's weights, then two hard guards
-may escalate the verb regardless of the blend:
+`ARS = clamp01( Σ wᵢ·dᵢ / Σ wᵢ )` over the profile's weights, then two hard guards may
+escalate the verb regardless of the blend: `pressure ≥ pressure_ceiling` → at least
+**defer** (the controller is overloaded); `resource ≥ resource_ceiling` → at least **shape**
+(a budget is nearly spent). A scale‑free roll‑up keeps one hot child visible across a fleet
+of scopes instead of averaging it away. The ledger is append‑only and hash‑chained from a
+fixed genesis; `verify()` re‑walks it and `replay()` raises on the first tampered link.
 
-- `pressure ≥ pressure_ceiling` → at least **defer** (the controller is overloaded);
-- `resource ≥ resource_ceiling` → at least **shape** (a budget is nearly spent).
+## Honesty / limitations
 
-Scale-free roll-up across a fleet of scopes keeps a single hot child visible instead
-of averaging it away:
+This core was composed in a single working session, not through a governed multi‑round
+pipeline. The symptom tests demonstrate each control firing **on the example inputs shown**
+— engineering validity, not a field‑efficacy claim. The scorer is deliberately simple and
+transparent; tune the weights and ceilings to your domain.
 
-```python
-from iaiso_governor import rollup
-rollup([(0.1, 1.0), (0.1, 1.0), (0.9, 1.0)], alpha=0.25)  # > the plain mean
-```
+## Related — the SmartFamily governance stack
 
-## Evidence
-
-The ledger is append-only and hash-chained from a fixed genesis. `verify()` re-walks
-the chain; `replay()` yields each record and raises on the first tampered link;
-`to_jsonl()` / `from_jsonl()` move it as plain text. No decision exists that is not on
-the chain.
-
-## Tests
-
-```bash
-pytest -q
-python tests/test_symptoms.py     # the symptom demos, with the honesty banner
-```
-
-## Provenance / honesty
-
-This core was composed in a single working session, not through the governed
-sprint-battle pipeline. The symptom tests demonstrate each control firing **on the
-example inputs shown** — engineering validity, not a field-efficacy claim. See
-`PROOF_OF_WORK.md` in the delivery bundle.
+- **iaiso-governor** (this repo) — Python reference core.
+- **[iaiso-governor-rs](https://github.com/SmartTasksOrg/iaiso-governor-rs)** — Rust edge /
+  controller build, zero dependencies.
+- **[sf-smartnetguard](https://github.com/SmartTasksOrg/sf-smartnetguard)** — network device
+  governance (gNMI / NETCONF, multivendor).
+- **[sf-smartvehicleguard](https://github.com/SmartTasksOrg/sf-smartvehicleguard)** —
+  automotive governance (UNECE R155/R156, ISO/SAE 21434).
 
 ## License
 
