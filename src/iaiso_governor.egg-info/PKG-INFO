@@ -1,0 +1,127 @@
+Metadata-Version: 2.4
+Name: iaiso-governor
+Version: 0.2.0
+Summary: Universal governor core: a controller-level throttle driven by one resource-alignment score, with a hash-chained evidence trail.
+Author: SmartTasksOrg
+License: Apache-2.0
+Keywords: governance,throttle,rate-limit,alignment,resource,evidence,ai-safety
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Provides-Extra: dev
+Requires-Dist: pytest>=7; extra == "dev"
+Provides-Extra: sdk
+Requires-Dist: iaiso<0.5,>=0.4; extra == "sdk"
+Dynamic: license-file
+
+# iaiso-governor
+
+**A universal governor for AI agents, services, and controllers: one resource‑alignment
+score, four actions (allow / shape / defer / deny), and a tamper‑evident audit trail.**
+Put a throttle at any control point and get a signed, hash‑chained record of *why* every
+action was allowed or blocked.
+
+Keywords: AI agent governance · LLM cost control · rate limiting · throttling · admission
+control · policy enforcement · guardrails · quota / token budget · backpressure · AI safety
+· FinOps for AI · tamper‑evident audit log · hash‑chained evidence · resource governance.
+
+## The problem
+
+Autonomous agents and busy services fail in expensive, hard‑to‑audit ways: a runaway agent
+burns the month's token budget in an hour, one job starves a shared machine, a sensitive
+action slips through, and afterwards nobody can say *why* the system let it happen. Hard
+kill‑switches are too blunt (they drop good work with bad), and per‑service rate limiters
+don't compose, carry no risk signal, and leave no trail.
+
+## What it is
+
+`iaiso-governor` is the small primitive those systems are missing. Every governed control
+point runs one loop:
+
+```
+measure  ->  score  ->  decide  ->  throttle  ->  record
+```
+
+- **measure** the request on four normalized dimensions — `resource`, `risk`, `pressure`,
+  `rate`.
+- **score** them into a single **ARS** (Alignment / Resource Score) in `[0, 1]` under a
+  weight **profile** (`composite`, `resource`, `rate`, `energy`).
+- **decide** one of four verbs — **allow**, **shape** (run it smaller/slower), **defer**
+  (back off and retry), **deny** — plus hard per‑dimension guards and policy hard‑stops.
+- **throttle** by honoring the returned `shape` (smaller model, lower rate, backoff).
+- **record** the decision to an append‑only, SHA‑256 hash‑chained ledger anyone can
+  `verify()` and `replay()` offline. No decision exists that isn't on the chain.
+
+This is the Python reference core (backend / orchestration). The same contract ships as a
+dependency‑free Rust edge build and as network and automotive capability packs — see
+[Related](#related-the-smartfamily-governance-stack).
+
+## Who it's for
+
+- **Platform / AI infra teams** putting guardrails and cost control around LLM agents and
+  tool use.
+- **SRE / reliability** needing composable admission control with a risk signal, not just
+  QPS caps.
+- **Security / compliance** that needs a tamper‑evident answer to "why was this allowed?"
+
+## Quick start
+
+```bash
+pip install iaiso-governor          # from your index
+pip install -e ".[dev]"             # from source, with pytest
+```
+
+```python
+from iaiso_governor import Governor, Request, Scope, Policy
+
+gov = Governor(scope=Scope(
+    name="agent-pool",
+    budget={"usd": 1.0, "tokens": 100_000},
+    policy=Policy(profile="resource", deny_tags=("unconsented_voice",)),
+))
+
+d = gov.govern(Request(scope="agent-pool", resources={"usd": 0.6}))
+print(d.verb, d.ars, d.shape)   # Verb.SHAPE 0.6 {'rate': 0.5, 'model': 'smaller', ...}
+assert gov.ledger.verify()      # every decision is on the hash chain
+```
+
+Guard a call site with the decorator:
+
+```python
+from iaiso_governor.embed import governed, Throttled
+
+@governed(gov, request=lambda prompt: Request(scope="agent-pool",
+                                              resources={"usd": estimate(prompt)}),
+          on_shape=lambda s: switch_to(s["model"]))
+def answer(prompt): ...
+```
+
+## How it works
+
+`ARS = clamp01( Σ wᵢ·dᵢ / Σ wᵢ )` over the profile's weights, then two hard guards may
+escalate the verb regardless of the blend: `pressure ≥ pressure_ceiling` → at least
+**defer** (the controller is overloaded); `resource ≥ resource_ceiling` → at least **shape**
+(a budget is nearly spent). A scale‑free roll‑up keeps one hot child visible across a fleet
+of scopes instead of averaging it away. The ledger is append‑only and hash‑chained from a
+fixed genesis; `verify()` re‑walks it and `replay()` raises on the first tampered link.
+
+## Honesty / limitations
+
+This core was composed in a single working session, not through a governed multi‑round
+pipeline. The symptom tests demonstrate each control firing **on the example inputs shown**
+— engineering validity, not a field‑efficacy claim. The scorer is deliberately simple and
+transparent; tune the weights and ceilings to your domain.
+
+## Related — the SmartFamily governance stack
+
+- **iaiso-governor** (this repo) — Python reference core.
+- **[iaiso-governor-rs](https://github.com/SmartTasksOrg/iaiso-governor-rs)** — Rust edge /
+  controller build, zero dependencies.
+- **[sf-smartnetguard](https://github.com/SmartTasksOrg/sf-smartnetguard)** — network device
+  governance (gNMI / NETCONF, multivendor).
+- **[sf-smartvehicleguard](https://github.com/SmartTasksOrg/sf-smartvehicleguard)** —
+  automotive governance (UNECE R155/R156, ISO/SAE 21434).
+
+## License
+
+Apache-2.0.
