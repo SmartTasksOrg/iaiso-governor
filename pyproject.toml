@@ -28,3 +28,7 @@ version = { attr = "iaiso_governor._version.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.urls]
+Funding = "https://smarttasks.cloud/open-source"
+"HITL merch" = "https://smarttasks.cloud/shop"
