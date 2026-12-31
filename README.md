@@ -89,6 +89,19 @@ escalate the verb regardless of the blend: `pressure ≥ pressure_ceiling` → a
 of scopes instead of averaging it away. The ledger is append‑only and hash‑chained from a
 fixed genesis; `verify()` re‑walks it and `replay()` raises on the first tampered link.
 
+## Reconciliation with the IAIso SDK (added in 0.2.0)
+
+The ARS scorer above is *stateless* — one weighted blend per request. The canonical `iaiso`
+SDK carries a *stateful* `PressureEngine` that accumulates pressure across a run and escalates
+at fixed thresholds. `sdk_bridge.ComposedGovernor` (extra `[sdk]`) runs both and returns the
+**more severe** of the two verbs, with the SDK's stateful outcome as the canonical escalation
+authority (`OK → allow`, `ESCALATED → shape`, `LOCKED → deny`). So a controller gets the
+fast per‑request signal and the accumulating one at the same control point, never in conflict.
+
+```bash
+pip install "iaiso-governor[sdk]"   # adds the iaiso SDK for stateful reconciliation
+```
+
 ## Honesty / limitations
 
 This core was composed in a single working session, not through a governed multi‑round
